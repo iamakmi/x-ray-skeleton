@@ -1,0 +1,907 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>X-ray 해골 체험</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    margin:0;background:#020610;color:#eaf4ff;
+    font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
+    display:flex;flex-direction:column;height:100dvh;overflow:hidden;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+  }
+  /* ---------- stage ---------- */
+  .stage{position:relative;flex:1;min-height:0;background:#020610;overflow:hidden}
+  canvas#view{position:absolute;inset:0;width:100%;height:100%;display:block}
+  video#cam{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+
+  .status{
+    position:absolute;top:12px;left:50%;transform:translateX(-50%);
+    display:flex;align-items:center;gap:8px;white-space:nowrap;
+    background:rgba(3,14,34,.72);border:1px solid rgba(96,180,255,.35);
+    color:#cfe8ff;font-size:13.5px;font-weight:600;
+    padding:8px 14px;border-radius:999px;backdrop-filter:blur(6px);
+    pointer-events:none;max-width:94vw;overflow:hidden;text-overflow:ellipsis;
+  }
+  .dot{width:9px;height:9px;border-radius:50%;background:#38b6ff;flex:none;
+    box-shadow:0 0 10px #38b6ff;animation:pulse 1.6s ease-in-out infinite}
+  .dot.live{background:#3dff9e;box-shadow:0 0 10px #3dff9e}
+  .dot.err{background:#ff5d73;box-shadow:0 0 10px #ff5d73;animation:none}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  @media (prefers-reduced-motion:reduce){.dot{animation:none}}
+
+  /* start overlay */
+  .overlay{
+    position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+    padding:20px 20px 26px;text-align:center;
+    background:linear-gradient(to top,rgba(2,6,16,.88) 0%,rgba(2,6,16,.25) 45%,transparent 70%);
+  }
+  .overlay.hidden{display:none}
+  .overlay h1{margin:0 0 8px;font-size:clamp(24px,6vw,38px);line-height:1.2;letter-spacing:-.02em;
+    text-shadow:0 0 24px rgba(56,182,255,.65)}
+  .overlay p{margin:0 0 18px;color:#b9d6f2;font-size:15px;line-height:1.55;max-width:440px}
+  .overlay .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+
+  button{font:inherit;cursor:pointer;border:0;min-height:44px}
+  .btn-primary{
+    background:#1e9bff;color:#fff;font-weight:800;font-size:16.5px;
+    padding:13px 26px;border-radius:14px;
+    box-shadow:0 0 22px rgba(30,155,255,.55);
+  }
+  .btn-primary:active{transform:scale(.98)}
+  .btn-ghost{
+    background:rgba(10,32,64,.85);color:#cfe8ff;font-weight:700;font-size:15.5px;
+    padding:13px 20px;border-radius:14px;border:1px solid rgba(96,180,255,.45);
+  }
+  .btn-ghost:active{transform:scale(.98)}
+
+  /* ---------- controls ---------- */
+  .controls{
+    flex:none;background:#04102a;border-top:1px solid rgba(96,180,255,.22);
+    padding:10px 12px 12px;display:flex;flex-direction:column;gap:9px;
+  }
+  .ctl-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center}
+  .seg{display:flex;background:#0a1f42;border:1px solid rgba(96,180,255,.3);border-radius:12px;padding:3px;gap:3px}
+  .seg button{
+    background:transparent;color:#9fc6ee;font-weight:700;font-size:14px;
+    padding:8px 13px;border-radius:9px;min-height:38px;
+  }
+  .seg button[aria-pressed="true"]{background:#1e9bff;color:#fff;box-shadow:0 0 12px rgba(30,155,255,.5)}
+  .chip{
+    background:#0a1f42;color:#cfe8ff;font-weight:700;font-size:14px;
+    padding:9px 14px;border-radius:12px;border:1px solid rgba(96,180,255,.3);min-height:42px;
+    display:inline-flex;align-items:center;gap:7px;
+  }
+  .chip[aria-pressed="true"]{border-color:#38b6ff;color:#fff;background:#10315f}
+  .chip:active,.seg button:active{transform:scale(.97)}
+  .swatch{width:15px;height:15px;border-radius:50%;flex:none;box-shadow:0 0 8px currentColor}
+  .hint{margin:0;text-align:center;color:#7fa8cf;font-size:12.5px;line-height:1.45}
+  @media (max-width:430px){
+    .seg button{padding:8px 10px;font-size:13.5px}
+    .chip{padding:9px 11px;font-size:13.5px}
+  }
+</style>
+</head>
+<body>
+
+<div class="stage" id="stage">
+  <canvas id="view"></canvas>
+  <video id="cam" playsinline muted></video>
+  <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">데모 해골이 춤추는 중 — 카메라를 켜면 내 몸을 따라 해요</span></div>
+
+  <div class="overlay" id="overlay">
+    <h1>내 몸이 X-ray 해골로!</h1>
+    <p>카메라 앞에 서서 움직여 보세요.<br>파란 해골이 실시간으로 따라 움직입니다. 한 사람만 추적해요.</p>
+    <div class="row">
+      <button class="btn-primary" id="startCamBtn" type="button">📷 카메라 켜기</button>
+      <button class="btn-ghost" id="demoBtn" type="button">데모만 보기</button>
+    </div>
+  </div>
+</div>
+
+<div class="controls">
+  <div class="ctl-row" role="group" aria-label="화면 방식">
+    <div class="seg" id="modeSeg">
+      <button type="button" data-mode="skeleton" aria-pressed="true">해골만</button>
+      <button type="button" data-mode="camera" aria-pressed="false">카메라+해골</button>
+      <button type="button" data-mode="xray" aria-pressed="false">X-ray 필터</button>
+    </div>
+    <button class="chip" id="mirrorBtn" type="button" aria-pressed="true">🪞 거울 모드</button>
+  </div>
+  <div class="ctl-row" role="group" aria-label="해골 색상과 저장">
+    <button class="chip color-chip" type="button" data-color="blue" aria-pressed="true"><span class="swatch" style="background:#38b6ff;color:#38b6ff"></span>파랑</button>
+    <button class="chip color-chip" type="button" data-color="green" aria-pressed="false"><span class="swatch" style="background:#3dff9e;color:#3dff9e"></span>초록</button>
+    <button class="chip color-chip" type="button" data-color="purple" aria-pressed="false"><span class="swatch" style="background:#c77dff;color:#c77dff"></span>보라</button>
+    <button class="chip color-chip" type="button" data-color="white" aria-pressed="false"><span class="swatch" style="background:#f4f9ff;color:#f4f9ff"></span>흰색</button>
+    <button class="chip" id="shotBtn" type="button">📸 사진 저장</button>
+    <button class="chip" id="fullBtn" type="button">⛶ 전체화면</button>
+  </div>
+  <p class="hint" id="hint">카메라 영상은 이 기기 안에서만 처리되고 어디에도 전송·저장되지 않아요. 전신이 보일수록 해골이 정확해져요.</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous"></script>
+<script>
+(function(){
+  "use strict";
+  var canvas=document.getElementById('view'), ctx=canvas.getContext('2d');
+  var stage=document.getElementById('stage'), video=document.getElementById('cam');
+  var overlay=document.getElementById('overlay');
+  var statusText=document.getElementById('statusText'), statusDot=document.getElementById('statusDot');
+
+  var COLORS={
+    blue:  {glow:'#1e9bff', core:'#bfe9ff', joint:'#eaf7ff', rib:'rgba(56,182,255,'},
+    green: {glow:'#12d977', core:'#c9ffe4', joint:'#eafff3', rib:'rgba(61,255,158,'},
+    purple:{glow:'#a855f7', core:'#ecd9ff', joint:'#f7efff', rib:'rgba(199,125,255,'},
+    white: {glow:'#9fc6ee', core:'#ffffff', joint:'#ffffff', rib:'rgba(220,238,255,'}
+  };
+  var state={
+    mode:'skeleton', color:'blue', mirror:true,
+    source:'demo',           // 'demo' | 'camera'
+    landmarks:null,          // smoothed [{x,y,v}]
+    lastSeen:0, camReady:false, poseReady:false, sending:false
+  };
+
+  function setStatus(msg,kind){
+    statusText.textContent=msg;
+    statusDot.className='dot'+(kind?' '+kind:'');
+  }
+
+  /* ---------- canvas sizing ---------- */
+  var W=0,H=0,DPR=1;
+  function resize(){
+    var r=stage.getBoundingClientRect();
+    DPR=Math.min(window.devicePixelRatio||1,2);
+    W=Math.max(1,r.width); H=Math.max(1,r.height);
+    canvas.width=Math.round(W*DPR); canvas.height=Math.round(H*DPR);
+  }
+  window.addEventListener('resize',resize); resize();
+
+  /* ---------- demo skeleton (procedural landmarks) ---------- */
+  function demoLandmarks(t){
+    var s=t/1000;
+    var bounce=Math.abs(Math.sin(s*2.6))*0.018;
+    var sway=Math.sin(s*1.3)*0.02;
+    var cx=0.5+sway, hipY=0.565-bounce, shY=0.32-bounce, headY=0.195-bounce;
+    var wave=Math.sin(s*5.2);               // right arm waving up
+    var swing=Math.sin(s*2.6);              // left arm / legs swing
+    var step=Math.sin(s*2.6);
+    function P(x,y){return{x:x,y:y,v:1};}
+    var lm=new Array(33);
+    lm[0]=P(cx,headY);                                   // nose
+    lm[1]=P(cx-0.012,headY-0.01); lm[2]=P(cx-0.02,headY-0.01); lm[3]=P(cx-0.03,headY-0.008);
+    lm[4]=P(cx+0.012,headY-0.01); lm[5]=P(cx+0.02,headY-0.01); lm[6]=P(cx+0.03,headY-0.008);
+    lm[7]=P(cx-0.036,headY); lm[8]=P(cx+0.036,headY);    // ears
+    lm[9]=P(cx-0.014,headY+0.03); lm[10]=P(cx+0.014,headY+0.03);
+    lm[11]=P(cx-0.115,shY); lm[12]=P(cx+0.115,shY);      // shoulders
+    // left arm swings down
+    lm[13]=P(cx-0.175,shY+0.13+swing*0.02);
+    lm[15]=P(cx-0.20+swing*0.045,shY+0.26);
+    // right arm raised, waving
+    lm[14]=P(cx+0.185,shY-0.10);
+    lm[16]=P(cx+0.225+wave*0.05,shY-0.235);
+    lm[17]=P(lm[15].x-0.02,lm[15].y+0.028); lm[18]=P(lm[16].x+0.02,lm[16].y-0.028);
+    lm[19]=P(lm[15].x+0.004,lm[15].y+0.04); lm[20]=P(lm[16].x-0.004,lm[16].y-0.04);
+    lm[21]=P(lm[15].x+0.02,lm[15].y+0.02);  lm[22]=P(lm[16].x-0.02,lm[16].y-0.02);
+    lm[23]=P(cx-0.07,hipY); lm[24]=P(cx+0.07,hipY);      // hips
+    lm[25]=P(cx-0.085+step*0.03,hipY+0.19);              // knees
+    lm[26]=P(cx+0.085-step*0.03,hipY+0.19);
+    lm[27]=P(cx-0.09+step*0.055,hipY+0.375-Math.max(0,step)*0.02);  // ankles
+    lm[28]=P(cx+0.09-step*0.055,hipY+0.375-Math.max(0,-step)*0.02);
+    lm[29]=P(lm[27].x,lm[27].y+0.012); lm[30]=P(lm[28].x,lm[28].y+0.012);
+    lm[31]=P(lm[27].x-0.035,lm[27].y+0.018); lm[32]=P(lm[28].x+0.035,lm[28].y+0.018);
+    return lm;
+  }
+
+  /* ---------- coordinate mapping (cover-fit) ---------- */
+  function mapper(){
+    // returns fn(lm)->{x,y} in CSS px, honouring cover crop + mirror
+    var vw=(state.source==='camera'&&video.videoWidth)?video.videoWidth:3;
+    var vh=(state.source==='camera'&&video.videoHeight)?video.videoHeight:4;
+    // camera: cover the stage; demo: contain so the whole body fits any screen
+    var scale=(state.source==='camera')?Math.max(W/vw,H/vh):Math.min(W/vw,H/vh);
+    var dw=vw*scale, dh=vh*scale, ox=(W-dw)/2, oy=(H-dh)/2;
+    return function(lm){
+      var x=lm.x; if(state.mirror&&state.source==='camera') x=1-x;
+      return {x:ox+x*dw, y:oy+lm.y*dh};
+    };
+  }
+
+  /* ---------- drawing: anatomical skeleton ----------
+     MediaPipe gives only 33 body points, so the bones between them are
+     reconstructed from body proportions: rib pairs curving from spine to
+     sternum, a segmented vertebral column, two-bone forearms and shins,
+     five-fingered hands, five-toed feet, a winged pelvis and a shaped
+     skull — instead of straight lines joining the dots. */
+  function vadd(a,b){return{x:a.x+b.x,y:a.y+b.y};}
+  function vsub(a,b){return{x:a.x-b.x,y:a.y-b.y};}
+  function vmul(a,s){return{x:a.x*s,y:a.y*s};}
+  function vlen(a){return Math.hypot(a.x,a.y);}
+  function vnorm(a){var l=vlen(a)||1;return{x:a.x/l,y:a.y/l};}
+  function vperp(a){return{x:-a.y,y:a.x};}
+  function vdot(a,b){return a.x*b.x+a.y*b.y;}
+  function vlerp(a,b,t){return{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};}
+  function vrot(a,ang){var c=Math.cos(ang),s=Math.sin(ang);
+    return{x:a.x*c-a.y*s,y:a.x*s+a.y*c};}
+  function clamp(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
+
+  function traceSmooth(pts,close){
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x,pts[0].y);
+    for(var i=1;i<pts.length-1;i++){
+      var mid=vlerp(pts[i],pts[i+1],0.5);
+      ctx.quadraticCurveTo(pts[i].x,pts[i].y,mid.x,mid.y);
+    }
+    ctx.lineTo(pts[pts.length-1].x,pts[pts.length-1].y);
+    if(close) ctx.closePath();
+  }
+  function fillStroke(col,alpha,lineW){
+    ctx.fillStyle=col.rib+alpha+')';
+    ctx.fill();
+    ctx.strokeStyle=col.glow;
+    ctx.lineWidth=lineW;
+    ctx.lineJoin='round';
+    ctx.stroke();
+  }
+  /* A long bone: flared epiphyses at both ends, narrower shaft between. */
+  function longBone(a,b,width,col,opts){
+    opts=opts||{};
+    var dir=vnorm(vsub(b,a)), side=vperp(dir), len=vlen(vsub(b,a));
+    if(len<2) return;
+    var prof=[[0,1.5],[0.07,1.28],[0.2,0.84],[0.5,0.72],[0.8,0.84],[0.93,1.3],[1,1.55]];
+    var left=[],right=[],i,t,hw;
+    for(i=0;i<prof.length;i++){
+      t=prof[i][0]; hw=width*0.5*prof[i][1]*(opts.taper? (1-t*0.35):1);
+      var c=vlerp(a,b,t);
+      left.push(vadd(c,vmul(side,hw)));
+      right.unshift(vadd(c,vmul(side,-hw)));
+    }
+    traceSmooth(left.concat(right),true);
+    fillStroke(col,0.52,Math.max(1.2,width*0.15));
+    // marrow highlight down the shaft
+    ctx.strokeStyle=col.rib+'0.55)';
+    ctx.lineWidth=Math.max(1,width*0.22);
+    ctx.lineCap='round';
+    ctx.beginPath();
+    var m1=vlerp(a,b,0.16),m2=vlerp(a,b,0.84);
+    ctx.moveTo(m1.x,m1.y); ctx.lineTo(m2.x,m2.y); ctx.stroke();
+    if(opts.head){ // round ball joint (shoulder / hip)
+      ctx.beginPath(); ctx.arc(a.x,a.y,opts.head,0,Math.PI*2);
+      fillStroke(col,0.6,Math.max(1.2,width*0.15));
+    }
+    if(opts.condyles){ // twin knobs (knee / elbow end)
+      [-1,1].forEach(function(s){
+        var c=vadd(b,vmul(side,s*width*0.4));
+        ctx.beginPath(); ctx.arc(c.x,c.y,width*0.5,0,Math.PI*2);
+        fillStroke(col,0.58,Math.max(1,width*0.13));
+      });
+    }
+  }
+  /* Thin curved bone (rib, clavicle, finger) as a glowing tapered stroke. */
+  function curveBone(pts,width,col,alpha){
+    ctx.lineCap='round'; ctx.lineJoin='round';
+    ctx.strokeStyle=col.rib+(alpha*0.35)+')';
+    ctx.lineWidth=width*2.1;
+    traceSmooth(pts,false); ctx.stroke();
+    ctx.strokeStyle=col.rib+alpha+')';
+    ctx.lineWidth=width;
+    traceSmooth(pts,false); ctx.stroke();
+    ctx.strokeStyle=col.core;
+    ctx.globalAlpha=0.75;
+    ctx.lineWidth=Math.max(0.8,width*0.38);
+    traceSmooth(pts,false); ctx.stroke();
+    ctx.globalAlpha=1;
+  }
+  function smallBone(a,b,width,col){ // metacarpals / phalanges / metatarsals
+    var dir=vnorm(vsub(b,a)), side=vperp(dir);
+    var pts=[vadd(a,vmul(side,width*0.62)),
+             vadd(vlerp(a,b,0.5),vmul(side,width*0.4)),
+             vadd(b,vmul(side,width*0.58)),
+             vadd(b,vmul(side,-width*0.58)),
+             vadd(vlerp(a,b,0.5),vmul(side,-width*0.4)),
+             vadd(a,vmul(side,-width*0.62))];
+    traceSmooth(pts,true);
+    fillStroke(col,0.55,Math.max(0.8,width*0.16));
+  }
+
+  function drawHand(wrist,indexPt,pinkyPt,thumbPt,foreDir,P,col){
+    var knuckleMid=vlerp(indexPt,pinkyPt,0.5);
+    var dir=vnorm(vsub(knuckleMid,wrist));
+    if(vlen(vsub(knuckleMid,wrist))<P*0.03) dir=foreDir;
+    var side=vperp(dir);
+    var thumbSign=vdot(vsub(thumbPt,wrist),side)>=0?1:-1;
+    var handLen=clamp(vlen(vsub(knuckleMid,wrist))*1.85,P*0.28,P*0.45);
+    var palmLen=handLen*0.54, palmW=handLen*0.5;
+    var i,r,c;
+    // carpals: two rows of small wrist bones
+    for(r=0;r<2;r++) for(i=0;i<4;i++){
+      c=vadd(vadd(wrist,vmul(dir,palmLen*(0.08+r*0.16))),
+             vmul(side,(i-1.5)*palmW*0.2));
+      ctx.beginPath();
+      ctx.ellipse(c.x,c.y,palmW*0.1,palmW*0.085,Math.atan2(dir.y,dir.x),0,Math.PI*2);
+      fillStroke(col,0.55,Math.max(0.8,P*0.008));
+    }
+    // four fingers: metacarpal + three phalanges, middle longest
+    var offs=[0.34,0.115,-0.115,-0.34];
+    var lens=[0.4,0.47,0.43,0.32];
+    var spreads=[0.11,0.035,-0.04,-0.13];
+    for(i=0;i<4;i++){
+      var base=vadd(vadd(wrist,vmul(dir,palmLen)),
+                    vmul(side,thumbSign*offs[i]*palmW));
+      var metaStart=vadd(vadd(wrist,vmul(dir,palmLen*0.3)),
+                         vmul(side,thumbSign*offs[i]*palmW*0.55));
+      smallBone(metaStart,base,P*0.02,col);
+      var fdir=vrot(dir,thumbSign*spreads[i]);
+      var segLens=[0.42,0.33,0.25], pos=base, w=P*0.019;
+      for(var s2=0;s2<3;s2++){
+        var nxt=vadd(pos,vmul(fdir,handLen*lens[i]*segLens[s2]));
+        smallBone(pos,nxt,w,col);
+        pos=nxt; w*=0.82;
+        fdir=vrot(fdir,thumbSign*spreads[i]*0.25);
+      }
+    }
+    // thumb: metacarpal angled out from the palm + two phalanges
+    var tBase=vadd(vadd(wrist,vmul(dir,palmLen*0.22)),
+                   vmul(side,thumbSign*palmW*0.4));
+    var tDir=vrot(dir,thumbSign*0.72);
+    var tMid=vadd(tBase,vmul(tDir,handLen*0.2));
+    smallBone(tBase,tMid,P*0.024,col);
+    var tPos=tMid, tW=P*0.021;
+    [0.16,0.13].forEach(function(f){
+      var nxt=vadd(tPos,vmul(tDir,handLen*f));
+      smallBone(tPos,nxt,tW,col);
+      tPos=nxt; tW*=0.85; tDir=vrot(tDir,-thumbSign*0.08);
+    });
+  }
+
+  function drawFoot(ankle,heel,toe,midHip,P,col){
+    var dir=vnorm(vsub(toe,heel));
+    if(vlen(vsub(toe,heel))<P*0.04) dir={x:toe.x>=ankle.x?1:-1,y:0.25};
+    dir=vnorm(dir);
+    var side=vperp(dir);
+    var bigSign=vdot(vsub(midHip,ankle),side)>=0?1:-1; // big toe faces midline
+    var footLen=clamp(vlen(vsub(toe,heel))*1.2,P*0.32,P*0.58);
+    var footW=footLen*0.36, i;
+    // tarsals: heel bone + ankle cluster
+    var heelPt=vadd(heel,vmul(dir,-footLen*0.04));
+    ctx.beginPath();
+    ctx.ellipse(heelPt.x,heelPt.y,footLen*0.11,footLen*0.09,
+                Math.atan2(dir.y,dir.x),0,Math.PI*2);
+    fillStroke(col,0.55,Math.max(0.8,P*0.009));
+    for(i=0;i<3;i++){
+      var c=vadd(vadd(ankle,vmul(dir,footLen*(0.1+i*0.09))),
+                 vmul(side,(i-1)*footW*0.2));
+      ctx.beginPath(); ctx.arc(c.x,c.y,footW*0.11,0,Math.PI*2);
+      fillStroke(col,0.5,Math.max(0.8,P*0.008));
+    }
+    // five metatarsals fanning out, then toe phalanges (big toe thickest)
+    var offs=[0.36,0.18,0,-0.18,-0.36];
+    var toeLens=[0.2,0.19,0.17,0.15,0.12];
+    for(i=0;i<5;i++){
+      var start=vadd(vadd(ankle,vmul(dir,footLen*0.3)),
+                     vmul(side,bigSign*offs[i]*footW*0.55));
+      var head=vadd(vadd(ankle,vmul(dir,footLen*0.72)),
+                    vmul(side,bigSign*offs[i]*footW));
+      smallBone(start,head,P*(i===0?0.026:0.019),col);
+      var tdir=vrot(dir,bigSign*offs[i]*0.22);
+      var pos=head, w=P*(i===0?0.024:0.016);
+      var segs=i===0?[0.55,0.45]:[0.45,0.32,0.23];
+      for(var s2=0;s2<segs.length;s2++){
+        var nxt=vadd(pos,vmul(tdir,footLen*toeLens[i]*segs[s2]));
+        smallBone(pos,nxt,w,col);
+        pos=nxt; w*=0.8;
+      }
+    }
+  }
+
+  function drawBackground(t){
+    var g=ctx.createRadialGradient(W/2,H*0.42,10,W/2,H*0.5,Math.max(W,H)*0.75);
+    g.addColorStop(0,'#0a2148'); g.addColorStop(0.55,'#04122e'); g.addColorStop(1,'#01040d');
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    // LED wall grid
+    ctx.strokeStyle='rgba(80,160,255,0.07)'; ctx.lineWidth=1;
+    var step=44;
+    ctx.beginPath();
+    for(var x=step;x<W;x+=step){ctx.moveTo(x,0);ctx.lineTo(x,H);}
+    for(var y=step;y<H;y+=step){ctx.moveTo(0,y);ctx.lineTo(W,y);}
+    ctx.stroke();
+    // scan line sweeping
+    var sy=((t/28)%(H+160))-80;
+    var sg=ctx.createLinearGradient(0,sy-40,0,sy+40);
+    sg.addColorStop(0,'rgba(56,182,255,0)');
+    sg.addColorStop(0.5,'rgba(56,182,255,0.10)');
+    sg.addColorStop(1,'rgba(56,182,255,0)');
+    ctx.fillStyle=sg; ctx.fillRect(0,sy-40,W,80);
+    // floor glow
+    var fg=ctx.createRadialGradient(W/2,H*0.97,10,W/2,H*0.97,W*0.55);
+    fg.addColorStop(0,'rgba(30,155,255,0.28)'); fg.addColorStop(1,'rgba(30,155,255,0)');
+    ctx.fillStyle=fg; ctx.fillRect(0,H*0.6,W,H*0.4);
+  }
+  function drawVideo(){
+    if(!video.videoWidth) return;
+    var vw=video.videoWidth, vh=video.videoHeight;
+    var scale=Math.max(W/vw,H/vh), dw=vw*scale, dh=vh*scale;
+    ctx.save();
+    if(state.mirror){ ctx.translate(W,0); ctx.scale(-1,1); }
+    if(state.mode==='xray'){
+      ctx.filter='grayscale(1) invert(1) contrast(1.25) brightness(0.9)';
+    }else{
+      ctx.filter='brightness(0.55) saturate(0.6)';
+    }
+    ctx.drawImage(video,(W-dw)/2,(H-dh)/2,dw,dh);
+    ctx.restore();
+    ctx.filter='none';
+    // blue tint wash
+    ctx.fillStyle=state.mode==='xray'?'rgba(10,60,140,0.35)':'rgba(4,24,64,0.35)';
+    ctx.fillRect(0,0,W,H);
+  }
+
+  function drawSkeleton(lm){
+    var col=COLORS[state.color], map=mapper();
+    var p=lm.map(map);
+    var vis=function(i){return (lm[i].v===undefined||lm[i].v>0.35);};
+    var shL=p[11],shR=p[12],hipL=p[23],hipR=p[24];
+    var P=Math.max(24,vlen(vsub(shR,shL)));        // shoulder width = scale unit
+    var midSh=vlerp(shL,shR,0.5), midHip=vlerp(hipL,hipR,0.5);
+    var torsoLen=Math.max(P*0.6,vlen(vsub(midHip,midSh)));
+    var down=vnorm(vsub(midHip,midSh));            // torso axis, head -> pelvis
+    var side=vperp(down);                          // across the body
+    if(vdot(side,vsub(shR,shL))<0) side=vmul(side,-1);
+    var torsoPt=function(t){return vlerp(midSh,midHip,t);};
+    var i,sgn;
+
+    /* ---- shoulder blades (faint, behind the ribs) ---- */
+    if(vis(11)&&vis(12)&&vis(23)&&vis(24)){
+      [-1,1].forEach(function(s){
+        var sh=s<0?shL:shR;
+        var pts=[vadd(torsoPt(0.03),vmul(side,s*P*0.1)),
+                 vadd(sh,vmul(down,P*0.04)),
+                 vadd(torsoPt(0.34),vmul(side,s*P*0.3)),
+                 vadd(torsoPt(0.3),vmul(side,s*P*0.1))];
+        traceSmooth(pts,true);
+        ctx.fillStyle=col.rib+'0.14)'; ctx.fill();
+        ctx.strokeStyle=col.rib+'0.4)'; ctx.lineWidth=Math.max(1,P*0.01); ctx.stroke();
+      });
+    }
+
+    /* ---- ribcage: 12 rib pairs, spine -> around -> sternum ---- */
+    if(vis(11)&&vis(12)&&vis(23)&&vis(24)){
+      var profile=[0.33,0.39,0.43,0.455,0.465,0.465,0.455,0.44,0.415,0.38,0.33,0.26];
+      var sternumTop=torsoPt(0.07), sternumBot=torsoPt(0.5);
+      for(i=0;i<12;i++){
+        var f=i/11;
+        var spinePt=vlerp(torsoPt(0.05),torsoPt(0.66),f);
+        var halfW=P*profile[i];
+        var drop=P*(0.07+0.15*f);
+        [-1,1].forEach(function(s){
+          var start=vadd(spinePt,vmul(side,s*P*0.055));
+          var lateral=vadd(vadd(spinePt,vmul(side,s*halfW)),vmul(down,drop*0.6));
+          var end;
+          if(i<7){           // true ribs meet the sternum
+            end=vadd(vlerp(sternumTop,sternumBot,0.06+i*0.145),vmul(side,s*P*0.05));
+          }else if(i<10){    // false ribs join the costal margin
+            end=vadd(torsoPt(0.52+(i-7)*0.075),vmul(side,s*P*(0.1+(i-7)*0.085)));
+          }else{             // floating ribs end free
+            end=vadd(vadd(spinePt,vmul(side,s*halfW*0.8)),vmul(down,drop*1.25));
+          }
+          var pts=[start,
+                   vadd(vadd(spinePt,vmul(side,s*halfW*0.68)),vmul(down,drop*0.12)),
+                   lateral,
+                   vadd(vadd(lateral,vmul(down,drop*0.5)),vmul(side,-s*halfW*0.16)),
+                   end];
+          curveBone(pts,P*(i<2?0.02:0.024),col,0.92-i*0.02);
+        });
+      }
+      /* sternum: manubrium + body + xiphoid point */
+      var stW=P*0.085;
+      var stPts=[
+        vadd(sternumTop,vmul(side,-stW)),vadd(sternumTop,vmul(side,stW)),
+        vadd(vlerp(sternumTop,sternumBot,0.22),vmul(side,stW*0.72)),
+        vadd(sternumBot,vmul(side,stW*0.6)),
+        vadd(sternumBot,vmul(down,P*0.055)),
+        vadd(sternumBot,vmul(side,-stW*0.6)),
+        vadd(vlerp(sternumTop,sternumBot,0.22),vmul(side,-stW*0.72))];
+      traceSmooth(stPts,true);
+      fillStroke(col,0.5,Math.max(1.2,P*0.012));
+    }
+
+    /* ---- spine: stacked vertebrae, growing toward the lumbar ---- */
+    if(vis(11)&&vis(12)&&vis(23)&&vis(24)){
+      var nVert=15;
+      for(i=0;i<nVert;i++){
+        var t=i/(nVert-1);
+        var c=vlerp(torsoPt(0.0),torsoPt(0.94),t);
+        // gentle S-curve
+        c=vadd(c,vmul(side,Math.sin(t*Math.PI*1.6)*P*0.012));
+        var vw=P*(0.1+0.075*t), vh=torsoLen*0.94/nVert*0.72;
+        var ang=Math.atan2(down.y,down.x)-Math.PI/2;
+        ctx.save(); ctx.translate(c.x,c.y); ctx.rotate(ang);
+        ctx.beginPath();
+        if(ctx.roundRect) ctx.roundRect(-vw/2,-vh/2,vw,vh,vh*0.35);
+        else ctx.rect(-vw/2,-vh/2,vw,vh);
+        ctx.fillStyle=col.rib+'0.5)'; ctx.fill();
+        ctx.strokeStyle=col.glow; ctx.lineWidth=Math.max(1,P*0.01); ctx.stroke();
+        // transverse processes
+        ctx.strokeStyle=col.rib+'0.75)'; ctx.lineWidth=Math.max(1.2,P*0.014);
+        ctx.lineCap='round';
+        ctx.beginPath();
+        ctx.moveTo(-vw*0.85,0); ctx.lineTo(-vw*0.4,0);
+        ctx.moveTo(vw*0.4,0); ctx.lineTo(vw*0.85,0);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    /* ---- clavicles: S-curved, sternum -> shoulder ---- */
+    [[shL,-1,11],[shR,1,12]].forEach(function(cfg){
+      if(!vis(cfg[2])||!vis(23)||!vis(24)) return;
+      var sh=cfg[0], s=cfg[1];
+      var inner=vadd(torsoPt(0.055),vmul(side,s*P*0.045));
+      var pts=[inner,
+               vadd(vlerp(inner,sh,0.35),vmul(down,-P*0.028)),
+               vadd(vlerp(inner,sh,0.7),vmul(down,P*0.02)),
+               sh];
+      curveBone(pts,P*0.03,col,0.95);
+      // acromion knob at the shoulder tip
+      ctx.beginPath(); ctx.arc(sh.x,sh.y,P*0.045,0,Math.PI*2);
+      fillStroke(col,0.55,Math.max(1,P*0.01));
+    });
+
+    /* ---- pelvis: iliac wings, sacrum, obturator foramina ---- */
+    if(vis(23)&&vis(24)){
+      var hw=Math.max(P*0.16,vlen(vsub(hipL,midHip)));
+      [-1,1].forEach(function(s){
+        var local=function(x,y){
+          return vadd(midHip,vadd(vmul(side,s*x*hw),vmul(down,y*hw)));
+        };
+        var outline=[local(0.26,-0.74),local(0.72,-0.92),local(1.1,-0.82),
+                     local(1.14,-0.42),local(1.04,-0.06),local(0.94,0.2),
+                     local(0.74,0.78),local(0.32,0.98),local(0.07,0.84),
+                     local(0.06,0.4),local(0.36,0.06),local(0.3,-0.38)];
+        traceSmooth(outline,true);
+        // obturator foramen (the hole in each hip bone)
+        var holeC=local(0.5,0.54);
+        ctx.moveTo(holeC.x+hw*0.2,holeC.y);
+        ctx.ellipse(holeC.x,holeC.y,hw*0.2,hw*0.27,
+                    Math.atan2(down.y,down.x)-Math.PI/2+s*0.25,0,Math.PI*2,true);
+        ctx.fillStyle=col.rib+'0.34)';
+        ctx.fill('evenodd');
+        ctx.strokeStyle=col.glow; ctx.lineWidth=Math.max(1.4,P*0.014);
+        ctx.lineJoin='round'; ctx.stroke();
+        // iliac crest rim highlight
+        curveBone([local(0.3,-0.72),local(0.72,-0.9),local(1.08,-0.8),local(1.12,-0.45)],
+                  P*0.026,col,0.9);
+      });
+      // sacrum: tapering triangle between the wings, with foramina
+      var sacTop=vadd(midHip,vmul(down,-hw*0.78));
+      var sacPts=[vadd(sacTop,vmul(side,-hw*0.3)),vadd(sacTop,vmul(side,hw*0.3)),
+                  vadd(midHip,vmul(down,hw*0.42))];
+      traceSmooth(sacPts,true);
+      fillStroke(col,0.5,Math.max(1.2,P*0.012));
+      ctx.fillStyle='rgba(3,18,46,0.8)';
+      for(i=0;i<4;i++){
+        [-1,1].forEach(function(s){
+          var fc=vadd(vadd(midHip,vmul(down,hw*(-0.55+i*0.24))),
+                      vmul(side,s*hw*(0.17-i*0.025)));
+          ctx.beginPath(); ctx.arc(fc.x,fc.y,Math.max(1.4,hw*0.045),0,Math.PI*2); ctx.fill();
+        });
+      }
+    }
+
+    /* ---- legs: femur, patella, tibia + fibula, foot ---- */
+    [[23,25,27,29,31,-1],[24,26,28,30,32,1]].forEach(function(cfg){
+      var hip=p[cfg[0]],knee=p[cfg[1]],ankle=p[cfg[2]],heel=p[cfg[3]],toe=p[cfg[4]],s=cfg[5];
+      if(vis(cfg[0])&&vis(cfg[1])){
+        // femoral head sits in the socket, neck angles out to the trochanter
+        var head=vadd(vadd(midHip,vmul(side,s*vlen(vsub(hip,midHip))*0.86)),
+                      vmul(down,P*0.03));
+        longBone(head,hip,P*0.045,col,{head:P*0.055});
+        longBone(hip,knee,P*0.09,col,{condyles:true});
+      }
+      if(vis(cfg[1])){ // patella
+        ctx.beginPath();
+        ctx.ellipse(knee.x,knee.y,P*0.038,P*0.048,
+                    Math.atan2(down.y,down.x)-Math.PI/2,0,Math.PI*2);
+        fillStroke(col,0.65,Math.max(1,P*0.01));
+      }
+      if(vis(cfg[1])&&vis(cfg[2])){
+        var shinDir=vnorm(vsub(ankle,knee)), shinSide=vperp(shinDir);
+        var latSign=vdot(shinSide,vmul(side,s))>=0?1:-1;
+        // tibia (thick, medial) and fibula (thin, lateral)
+        longBone(vadd(knee,vmul(shinSide,-latSign*P*0.02)),
+                 vadd(ankle,vmul(shinSide,-latSign*P*0.014)),P*0.07,col,{});
+        longBone(vadd(vlerp(knee,ankle,0.07),vmul(shinSide,latSign*P*0.045)),
+                 vadd(ankle,vmul(shinSide,latSign*P*0.038)),P*0.028,col,{});
+        // ankle malleoli
+        [-1,1].forEach(function(m){
+          var mc=vadd(ankle,vmul(shinSide,m*P*0.04));
+          ctx.beginPath(); ctx.arc(mc.x,mc.y,P*0.032,0,Math.PI*2);
+          fillStroke(col,0.6,Math.max(1,P*0.01));
+        });
+      }
+      if(vis(cfg[2])&&vis(cfg[4])) drawFoot(ankle,heel,toe,midHip,P,col);
+    });
+
+    /* ---- arms: humerus, radius + ulna, hand ---- */
+    [[11,13,15,17,19,21,-1],[12,14,16,18,20,22,1]].forEach(function(cfg){
+      var sh=p[cfg[0]],el=p[cfg[1]],wr=p[cfg[2]],s=cfg[6];
+      if(vis(cfg[0])&&vis(cfg[1]))
+        longBone(sh,el,P*0.066,col,{head:P*0.055,condyles:true});
+      if(vis(cfg[1])&&vis(cfg[2])){
+        var foreDir=vnorm(vsub(wr,el)), foreSide=vperp(foreDir);
+        var latSign=vdot(foreSide,vmul(side,s))>=0?1:-1;
+        // radius (thumb side) and ulna, slight crossing toward the wrist
+        longBone(vadd(el,vmul(foreSide,latSign*P*0.026)),
+                 vadd(wr,vmul(foreSide,latSign*P*0.03)),P*0.032,col,{});
+        longBone(vadd(el,vmul(foreSide,-latSign*P*0.026)),
+                 vadd(wr,vmul(foreSide,-latSign*P*0.024)),P*0.03,col,{});
+      }
+      if(vis(cfg[2])&&vis(cfg[4]))
+        drawHand(wr,p[cfg[4]],p[cfg[3]],p[cfg[5]],
+                 vnorm(vsub(wr,el)),P,col);
+    });
+
+    /* ---- neck vertebrae + skull ---- */
+    if(vis(0)&&vis(11)&&vis(12)){
+      var earMid=(vis(7)&&vis(8))?vlerp(p[7],p[8],0.5):p[0];
+      var headC=vlerp(earMid,p[0],0.35);
+      var neckBase=vadd(midSh,vmul(down,-P*0.02));
+      var headDown=vnorm(vsub(neckBase,headC));   // skull local "down"
+      if(vlen(vsub(neckBase,headC))<P*0.05) headDown=down;
+      var headSide=vperp(headDown);
+      if(vdot(headSide,side)<0) headSide=vmul(headSide,-1);
+      var Hh=clamp(P*0.6,torsoLen*0.4,torsoLen*0.64);  // skull height
+      var hp=function(x,y){ // skull-local point: x across, y down, in Hh units
+        return vadd(headC,vadd(vmul(headSide,x*Hh),vmul(headDown,y*Hh)));
+      };
+      // cervical vertebrae between skull base and shoulders
+      for(i=0;i<5;i++){
+        var c=vlerp(hp(0,0.46),neckBase,(i+0.5)/5);
+        var ang=Math.atan2(headDown.y,headDown.x)-Math.PI/2;
+        ctx.save(); ctx.translate(c.x,c.y); ctx.rotate(ang);
+        ctx.beginPath();
+        if(ctx.roundRect) ctx.roundRect(-Hh*0.13,-Hh*0.05,Hh*0.26,Hh*0.1,Hh*0.04);
+        else ctx.rect(-Hh*0.13,-Hh*0.05,Hh*0.26,Hh*0.1);
+        ctx.fillStyle=col.rib+'0.55)'; ctx.fill();
+        ctx.strokeStyle=col.glow; ctx.lineWidth=Math.max(1,P*0.009); ctx.stroke();
+        ctx.restore();
+      }
+      // cranium + face outline: domed vault, temples, cheekbones, maxilla
+      var outline=[hp(0,-0.54),hp(0.24,-0.5),hp(0.36,-0.34),hp(0.375,-0.14),
+                   hp(0.34,0.02),hp(0.36,0.13),hp(0.27,0.26),hp(0.22,0.38),
+                   hp(0.19,0.44),hp(-0.19,0.44),hp(-0.22,0.38),hp(-0.27,0.26),
+                   hp(-0.36,0.13),hp(-0.34,0.02),hp(-0.375,-0.14),hp(-0.36,-0.34),
+                   hp(-0.24,-0.5)];
+      ctx.save();
+      ctx.shadowColor=col.glow; ctx.shadowBlur=Hh*0.22;
+      traceSmooth(outline,true);
+      ctx.fillStyle=col.rib+'0.42)'; ctx.fill();
+      ctx.restore();
+      traceSmooth(outline,true);
+      ctx.strokeStyle=col.glow; ctx.lineWidth=Math.max(1.6,P*0.016);
+      ctx.lineJoin='round'; ctx.stroke();
+      // inner vault shading + coronal suture
+      curveBone([hp(-0.3,-0.3),hp(-0.14,-0.42),hp(0.14,-0.42),hp(0.3,-0.3)],
+                P*0.012,col,0.5);
+      ctx.strokeStyle=col.rib+'0.4)'; ctx.lineWidth=Math.max(1,P*0.008);
+      ctx.setLineDash([3,4]);
+      ctx.beginPath();
+      var suture=[hp(-0.35,-0.16),hp(-0.18,-0.3),hp(0,-0.33),hp(0.18,-0.3),hp(0.35,-0.16)];
+      traceSmooth(suture,false); ctx.stroke();
+      ctx.setLineDash([]);
+      // brow ridge
+      curveBone([hp(-0.27,-0.06),hp(-0.13,-0.1),hp(0,-0.085),hp(0.13,-0.1),hp(0.27,-0.06)],
+                P*0.02,col,0.85);
+      // eye orbits
+      [-1,1].forEach(function(s){
+        var oc=hp(s*0.165,0.05);
+        ctx.save(); ctx.translate(oc.x,oc.y);
+        ctx.rotate(Math.atan2(headDown.y,headDown.x)-Math.PI/2);
+        ctx.beginPath();
+        if(ctx.roundRect) ctx.roundRect(-Hh*0.105,-Hh*0.115,Hh*0.21,Hh*0.23,Hh*0.09);
+        else ctx.ellipse(0,0,Hh*0.105,Hh*0.115,0,0,Math.PI*2);
+        ctx.fillStyle='rgba(2,10,28,0.92)'; ctx.fill();
+        ctx.strokeStyle=col.rib+'0.8)'; ctx.lineWidth=Math.max(1.2,P*0.011); ctx.stroke();
+        ctx.restore();
+        // zygomatic arch: cheekbone sweeping back to the ear
+        curveBone([hp(s*0.26,0.14),hp(s*0.37,0.1),hp(s*0.35,0.02)],
+                  P*0.018,col,0.9);
+        // cheek / maxilla shading
+        curveBone([hp(s*0.24,0.2),hp(s*0.2,0.32)],P*0.011,col,0.45);
+      });
+      // nasal cavity (pear-shaped)
+      var nose=[hp(0,0.13),hp(0.075,0.26),hp(0.055,0.33),hp(-0.055,0.33),hp(-0.075,0.26)];
+      traceSmooth(nose,true);
+      ctx.fillStyle='rgba(2,10,28,0.92)'; ctx.fill();
+      ctx.strokeStyle=col.rib+'0.7)'; ctx.lineWidth=Math.max(1,P*0.009); ctx.stroke();
+      // upper teeth
+      ctx.strokeStyle='rgba(3,18,46,0.7)'; ctx.lineWidth=Math.max(1,P*0.008);
+      ctx.beginPath();
+      for(i=-3;i<=3;i++){
+        var t1=hp(i*0.048,0.365),t2=hp(i*0.048,0.435);
+        ctx.moveTo(t1.x,t1.y); ctx.lineTo(t2.x,t2.y);
+      }
+      ctx.stroke();
+      // mandible: rami rising to the jaw joints, U-shaped body, chin
+      [-1,1].forEach(function(s){
+        curveBone([hp(s*0.31,0.08),hp(s*0.3,0.3),hp(s*0.27,0.47),hp(s*0.16,0.56)],
+                  P*0.034,col,0.95);
+      });
+      curveBone([hp(-0.17,0.55),hp(-0.08,0.6),hp(0,0.61),hp(0.08,0.6),hp(0.17,0.55)],
+                P*0.036,col,0.95);
+      // lower teeth along the mandible top edge
+      ctx.strokeStyle='rgba(3,18,46,0.65)'; ctx.lineWidth=Math.max(1,P*0.007);
+      ctx.beginPath();
+      for(i=-3;i<=3;i++){
+        var b1=hp(i*0.042,0.445),b2=hp(i*0.042,0.5);
+        ctx.moveTo(b1.x,b1.y); ctx.lineTo(b2.x,b2.y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  function drawGuide(){
+    // dashed "stand here" silhouette when camera is on but nobody detected
+    ctx.save();
+    ctx.strokeStyle='rgba(120,195,255,0.5)'; ctx.lineWidth=2.5; ctx.setLineDash([9,9]);
+    var cx=W/2, top=H*0.14, h=H*0.72, w=Math.min(W*0.34,h*0.34);
+    ctx.beginPath(); ctx.arc(cx,top+h*0.07,h*0.07,0,Math.PI*2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx-w/2,top+h*0.22); ctx.lineTo(cx+w/2,top+h*0.22);
+    ctx.lineTo(cx+w*0.32,top+h*0.55); ctx.lineTo(cx+w*0.36,top+h);
+    ctx.moveTo(cx-w*0.32,top+h*0.55); ctx.lineTo(cx-w*0.36,top+h);
+    ctx.moveTo(cx-w/2,top+h*0.22); ctx.lineTo(cx-w*0.62,top+h*0.52);
+    ctx.moveTo(cx+w/2,top+h*0.22); ctx.lineTo(cx+w*0.62,top+h*0.52);
+    ctx.stroke(); ctx.restore();
+    ctx.fillStyle='rgba(207,232,255,0.92)';
+    ctx.font='700 '+Math.max(15,Math.min(20,W*0.045))+'px sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText('카메라 앞에 서 보세요',cx,top+h+34>H-8?H-14:top+h+34);
+  }
+
+  /* ---------- main loop ---------- */
+  function frame(t){
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    drawBackground(t);
+    if(state.source==='camera'&&state.mode!=='skeleton') drawVideo();
+    if(state.source==='demo'){
+      drawSkeleton(demoLandmarks(t));
+    }else if(state.landmarks && performance.now()-state.lastSeen<700){
+      drawSkeleton(state.landmarks);
+    }else if(state.camReady){
+      drawGuide();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  /* ---------- MediaPipe Pose ---------- */
+  var pose=null;
+  function initPose(){
+    if(pose) return true;
+    if(typeof Pose==='undefined') return false;
+    pose=new Pose({locateFile:function(f){
+      return 'https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/'+f;
+    }});
+    pose.setOptions({
+      modelComplexity:1, smoothLandmarks:true,
+      minDetectionConfidence:0.5, minTrackingConfidence:0.5
+    });
+    pose.onResults(function(res){
+      state.sending=false;
+      if(res.poseLandmarks && res.poseLandmarks.length>=33){
+        var raw=res.poseLandmarks.map(function(l){
+          return {x:l.x,y:l.y,v:(l.visibility===undefined?1:l.visibility)};
+        });
+        if(state.landmarks){
+          var a=0.55;
+          raw=raw.map(function(l,i){
+            var o=state.landmarks[i];
+            return {x:o.x+(l.x-o.x)*a, y:o.y+(l.y-o.y)*a, v:l.v};
+          });
+        }
+        state.landmarks=raw;
+        state.lastSeen=performance.now();
+        if(!state.poseReady){ state.poseReady=true; }
+        setStatus('해골이 따라 움직이는 중! 팔을 흔들어 보세요','live');
+      }else{
+        setStatus('몸을 찾는 중… 카메라 앞에 서 보세요');
+      }
+    });
+    return true;
+  }
+  function poseLoop(){
+    if(state.source!=='camera') return;
+    if(pose && video.readyState>=2 && !state.sending){
+      state.sending=true;
+      pose.send({image:video}).catch(function(){ state.sending=false; });
+    }
+    requestAnimationFrame(poseLoop);
+  }
+
+  /* ---------- camera start ---------- */
+  var startBtn=document.getElementById('startCamBtn');
+  function startCamera(){
+    overlay.classList.add('hidden');
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      setStatus('이 브라우저에서는 카메라를 쓸 수 없어요. 데모로 보여줄게요','err');
+      state.source='demo'; return;
+    }
+    if(!initPose()){
+      setStatus('추적 모듈을 불러오지 못했어요. 인터넷 연결을 확인해 주세요','err');
+      state.source='demo'; return;
+    }
+    setStatus('카메라 켜는 중… 권한을 허용해 주세요');
+    navigator.mediaDevices.getUserMedia({
+      video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}}, audio:false
+    }).then(function(stream){
+      video.srcObject=stream;
+      return video.play();
+    }).then(function(){
+      state.source='camera'; state.camReady=true; state.landmarks=null;
+      setStatus('몸을 찾는 중… 카메라 앞에 서 보세요');
+      poseLoop();
+    }).catch(function(err){
+      state.source='demo';
+      if(err && (err.name==='NotAllowedError'||err.name==='SecurityError')){
+        setStatus('카메라 권한이 거부됐어요. 브라우저 설정에서 허용해 주세요','err');
+      }else if(err && err.name==='NotFoundError'){
+        setStatus('카메라를 찾지 못했어요. 데모로 보여줄게요','err');
+      }else{
+        setStatus('카메라를 켜지 못했어요. 데모로 보여줄게요','err');
+      }
+    });
+  }
+  startBtn.addEventListener('click',startCamera);
+  document.getElementById('demoBtn').addEventListener('click',function(){
+    overlay.classList.add('hidden');
+    state.source='demo';
+    setStatus('데모 모드 — 카메라를 켜려면 새로고침 후 “카메라 켜기”를 눌러주세요');
+  });
+
+  /* ---------- controls ---------- */
+  var segBtns=document.querySelectorAll('#modeSeg button');
+  segBtns.forEach(function(b){
+    b.addEventListener('click',function(){
+      segBtns.forEach(function(x){x.setAttribute('aria-pressed','false');});
+      b.setAttribute('aria-pressed','true');
+      state.mode=b.getAttribute('data-mode');
+      if(state.mode!=='skeleton' && state.source!=='camera'){
+        setStatus('카메라를 켜면 내 모습 위에 해골이 겹쳐 보여요');
+      }
+    });
+  });
+  var mirrorBtn=document.getElementById('mirrorBtn');
+  mirrorBtn.addEventListener('click',function(){
+    state.mirror=!state.mirror;
+    mirrorBtn.setAttribute('aria-pressed',String(state.mirror));
+  });
+  var colorBtns=document.querySelectorAll('.color-chip');
+  colorBtns.forEach(function(b){
+    b.addEventListener('click',function(){
+      colorBtns.forEach(function(x){x.setAttribute('aria-pressed','false');});
+      b.setAttribute('aria-pressed','true');
+      state.color=b.getAttribute('data-color');
+    });
+  });
+  document.getElementById('shotBtn').addEventListener('click',function(){
+    var a=document.createElement('a');
+    a.download='xray-skeleton.png';
+    a.href=canvas.toDataURL('image/png');
+    document.body.appendChild(a); a.click(); a.remove();
+    setStatus('사진을 저장했어요 📸', state.source==='camera'?'live':'');
+  });
+  document.getElementById('fullBtn').addEventListener('click',function(){
+    var el=document.documentElement;
+    if(document.fullscreenElement){ document.exitFullscreen(); }
+    else if(el.requestFullscreen){ el.requestFullscreen().catch(function(){}); }
+    setTimeout(resize,350);
+  });
+})();
+</script>
+</body>
+</html>
